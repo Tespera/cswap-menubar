@@ -55,11 +55,15 @@ public struct Account: Decodable, Sendable, Equatable, Identifiable {
     /// App 自己存的显示名（别名）。cswap 的 alias 只能用小写字母、数字和 _.-，会被强制转小写，
     /// 所以带大小写、中文的名字由 App 保存（按邮箱），读到 list 后合并进来。不从 cswap 的 JSON 解码
     public var appName: String?
+    /// 组织 ID：查 KYC 时用来核对 sessionKey 登录的是不是这个号
+    public var organizationUuid: String?
+    /// App 自己查的 KYC 记录（按邮箱存，读到 list 后合并进来）；nil = 没给这个号存 sessionKey。不从 cswap 的 JSON 解码
+    public var kyc: KycRecord?
 
     public var id: Int { number }
 
     private enum CodingKeys: String, CodingKey {
-        case number, email, organizationName, active, usageStatus, usage, usageFetchedAt, usageAgeSeconds
+        case number, email, organizationName, organizationUuid, active, usageStatus, usage, usageFetchedAt, usageAgeSeconds
         case lastGoodUsage, usageError, usageRetryAt, disabled, threshold, alias, loginExpiresAt, plan
     }
 
@@ -193,7 +197,7 @@ public struct SwitchResult: Decodable, Sendable {
 
 // MARK: - config list --json
 
-/// `config list --json` 里与 App 有关的自动切换设置
+/// `config list --json` 里与 App 有关的设置（自动切换，加上换号时会话怎么办）
 public struct AutoSwitchConfig: Sendable, Equatable {
     public var threshold: Double = 90
     public var weeklyThreshold: Double?
@@ -201,17 +205,21 @@ public struct AutoSwitchConfig: Sendable, Equatable {
     public var strategy: Strategy = .best
     public var model: String?
     public var includeApiKeyAccounts = false
+    /// `claude.disableAccountDialog`：换号后正在开的 Claude Code 会话不停下来问「属于另一个账号」。
+    /// nil = 这个 cswap 版本没有这个设置（1.6.0 起才有），界面不显示这一行
+    public var disableAccountDialog: Bool?
 
     public init() {}
 
     public init(threshold: Double, weeklyThreshold: Double? = nil, cooldownSeconds: Double = 300, strategy: Strategy = .best,
-                model: String? = nil, includeApiKeyAccounts: Bool = false) {
+                model: String? = nil, includeApiKeyAccounts: Bool = false, disableAccountDialog: Bool? = nil) {
         self.threshold = threshold
         self.weeklyThreshold = weeklyThreshold
         self.cooldownSeconds = cooldownSeconds
         self.strategy = strategy
         self.model = model
         self.includeApiKeyAccounts = includeApiKeyAccounts
+        self.disableAccountDialog = disableAccountDialog
     }
 }
 
@@ -242,6 +250,8 @@ public struct ConfigList: Decodable, Sendable {
         if let s = map["autoswitch.strategy"]?.string, let v = Strategy(rawValue: s) { c.strategy = v }
         c.model = map["autoswitch.model"]?.string.flatMap { $0.isEmpty ? nil : $0 }
         if let v = map["autoswitch.includeApiKeyAccounts"]?.bool { c.includeApiKeyAccounts = v }
+        // 键在但值读不懂时按 cswap 的默认 false，键不在才是不支持
+        if let v = map["claude.disableAccountDialog"] { c.disableAccountDialog = v.bool ?? false }
         return c
     }
 }

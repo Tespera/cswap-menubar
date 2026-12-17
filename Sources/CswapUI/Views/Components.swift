@@ -226,6 +226,24 @@ struct MiniBarView: View {
 
 // MARK: - 设置页零件
 
+/// 账号名字旁的 KYC 小图标：通过 = 绿色实心章；无需认证 = 灰色空心章；审核中 = 橙色时钟；需要认证 = 红色叉章
+struct KycIconView: View {
+    let mark: KycMark
+
+    var body: some View {
+        let (symbol, color): (String, Color) = switch mark.kind {
+        case .passed: ("checkmark.seal.fill", T.ok)
+        case .notRequired: ("checkmark.seal", T.t3)
+        case .pending: ("clock.fill", T.warn)
+        case .required: ("xmark.seal.fill", T.bad)
+        case .unknown: ("questionmark.circle", T.t3)
+        }
+        Image(systemName: symbol).font(.system(size: 10.5, weight: .semibold)).foregroundStyle(color)
+            .help("KYC \(mark.text)")
+            .accessibilityLabel("KYC \(mark.text)")
+    }
+}
+
 /// 分组标题
 struct GroupTitle: View {
     let text: String

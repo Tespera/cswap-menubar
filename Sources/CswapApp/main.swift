@@ -7,6 +7,26 @@ import SwiftUI
 /// 面板窗口：无边框、不抢焦点（不让其他 App 失去激活），但能成为 key 窗口以接收悬停、点击和输入
 final class PanelWindow: NSPanel {
     override var canBecomeKey: Bool { true }
+
+    /// 输入框里的 ⌘V / ⌘C / ⌘X / ⌘A / ⌘Z：普通 App 靠「编辑」菜单把这些快捷键派给输入框，
+    /// 菜单栏 App 没有主菜单，快捷键无人接手，粘贴、复制都没反应。这里直接把动作发给当前焦点
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        let mods = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        if event.type == .keyDown, mods == .command || mods == [.command, .shift],
+           let key = event.charactersIgnoringModifiers?.lowercased() {
+            let action: Selector? = switch (key, mods.contains(.shift)) {
+            case ("v", false): #selector(NSText.paste(_:))
+            case ("c", false): #selector(NSText.copy(_:))
+            case ("x", false): #selector(NSText.cut(_:))
+            case ("a", false): #selector(NSText.selectAll(_:))
+            case ("z", false): Selector(("undo:"))
+            case ("z", true): Selector(("redo:"))
+            default: nil
+            }
+            if let action, NSApp.sendAction(action, to: nil, from: self) { return true }
+        }
+        return super.performKeyEquivalent(with: event)
+    }
 }
 
 @MainActor

@@ -116,6 +116,12 @@ public final class PanelModel {
     @ObservationIgnored private var refreshAgain = false
     @ObservationIgnored private var appRecords: [HistoryRecord] = []
     @ObservationIgnored private var appNames = AppNames.load()
+    /// KYC 查询记录（按邮箱小写）；读到 list 后合并进账号
+    @ObservationIgnored private var kycRecords = KycStore.load()
+    /// 每换 / 删一次 sessionKey 加一：旧 key 的查询结果回来时据此丢掉
+    @ObservationIgnored private var kycGeneration: [String: Int] = [:]
+    /// 正在查 KYC 的账号编号
+    public private(set) var kycChecking: Set<Int> = []
 
     init(preview: Bool) { isPreview = preview }
 
@@ -138,7 +144,8 @@ public final class PanelModel {
     public func account(_ n: Int) -> Account? { list?.accounts.first { $0.number == n } }
 
     public func detail(_ n: Int) -> AccountDetail? {
-        account(n).map { AccountDetail.build($0, activeNumber: list?.active?.number, config: config, priorities: priorities, now: now) }
+        account(n).map { AccountDetail.build($0, activeNumber: list?.active?.number, config: config, priorities: priorities,
+                                             kycChecking: kycChecking.contains(n), now: now) }
     }
 
     /// 也看模型周限额的可选模型：各账号 scoped 窗口的模型名
@@ -251,7 +258,9 @@ public final class PanelModel {
         do {
             var l = try await cswap.json(.list, as: AccountList.self)
             applyNames(&l)
+            for k in l.accounts.indices { l.accounts[k].kyc = kycRecords[l.accounts[k].email.lowercased()] }
             list = l
+            checkKycIfDue()
             listFetchedAt = Date()
             now = Date()
             fetchError = nil
@@ -428,6 +437,88 @@ public final class PanelModel {
         reloadHistory()
     }
 
+    // MARK: KYC（docs/02 C12）
+
+    /// 存（或更换）这个号的 sessionKey，存好立刻查一次。粘贴的内容不像 sessionKey 时提示并返回 false
+    @discardableResult
+    public func saveKycKey(_ n: Int, _ raw: String) -> Bool {
+        guard let a = account(n) else { return false }
+        guard let key = KycAPI.normalizeKey(raw) else {
+            flash("这不像 sessionKey：应以 sk-ant- 开头", .warn)
+            return false
+        }
+        guard KycKeychain.save(key, for: a.email) else {
+            flash("存进钥匙串失败", .bad)
+            return false
+        }
+        let email = a.email.lowercased()
+        kycGeneration[email, default: 0] += 1
+        setKyc(KycRecord(), for: email)
+        checkKyc(a)
+        return true
+    }
+
+    /// 删掉这个号的 sessionKey 和查询记录（标志随之消失）
+    public func removeKycKey(_ n: Int) {
+        guard let a = account(n) else { return }
+        let email = a.email.lowercased()
+        KycKeychain.delete(for: email)
+        kycGeneration[email, default: 0] += 1
+        setKyc(nil, for: email)
+    }
+
+    /// 详情里的「重新查询」：不管上次什么时候查的
+    public func recheckKyc(_ n: Int) {
+        if let a = account(n) { checkKyc(a) }
+    }
+
+    /// 每次读完 list 调用：存过 sessionKey、到了该查的时候的号各查一次
+    private func checkKycIfDue() {
+        let t = Date()
+        for a in list?.accounts ?? [] {
+            if let r = kycRecords[a.email.lowercased()], r.isDue(now: t) { checkKyc(a) }
+        }
+    }
+
+    private func checkKyc(_ a: Account) {
+        let email = a.email.lowercased()
+        guard !kycChecking.contains(a.number), var r = kycRecords[email] else { return }
+        guard let key = KycKeychain.load(for: email) else {
+            // 钥匙串里的条目被删了（例如在「钥匙串访问」里手动删）：记录一并清掉
+            setKyc(nil, for: email)
+            return
+        }
+        r.attemptedAt = Date()
+        setKyc(r, for: email)
+        kycChecking.insert(a.number)
+        let generation = kycGeneration[email, default: 0]
+        let number = a.number, org = a.organizationUuid
+        Task { [weak self] in
+            let result = await KycChecker.check(sessionKey: key, organizationUuid: org)
+            guard let self else { return }
+            self.kycChecking.remove(number)
+            // 查询期间换了或删了 key：这次结果作废
+            guard self.kycGeneration[email, default: 0] == generation, var cur = self.kycRecords[email] else { return }
+            switch result {
+            case .success(let status):
+                cur.status = status
+                cur.checkedAt = Date()
+                cur.problem = nil
+            case .failure(let p):
+                cur.problem = p
+            }
+            self.setKyc(cur, for: email)
+        }
+    }
+
+    /// 改记录：存盘，并同步到界面上的账号
+    private func setKyc(_ r: KycRecord?, for email: String) {
+        kycRecords[email] = r
+        KycStore.set(r, for: email)
+        guard list != nil else { return }
+        for k in list!.accounts.indices where list!.accounts[k].email.lowercased() == email { list!.accounts[k].kyc = r }
+    }
+
     public func setParticipates(_ n: Int, _ on: Bool) {
         optimistic(n) { $0.disabled = on ? nil : true }
         Task { _ = await perform(on ? .enable(n) : .disable(n)) }
@@ -467,13 +558,13 @@ public final class PanelModel {
         auto.setEnabled(on)
     }
 
-    /// 改 cswap 的 autoswitch.* 设置；改完重读并重启子进程
+    /// 改 cswap 的设置；改完重读，autoswitch.* 还要重启子进程
     public func setConfig(_ key: String, _ value: String?) {
         config = config.map { applying($0, key, value) }
         Task {
             _ = await perform(value.map { .configSet(key, $0) } ?? .configUnset(key))
             await loadConfig()
-            auto.restart()
+            if key.hasPrefix("autoswitch.") { auto.restart() }
         }
     }
 
@@ -487,6 +578,7 @@ public final class PanelModel {
         case ConfigKey.strategy: c.strategy = value.flatMap(Strategy.init(rawValue:)) ?? .best
         case ConfigKey.model: c.model = value
         case ConfigKey.includeApiKey: c.includeApiKeyAccounts = value == "true"
+        case ConfigKey.disableAccountDialog: c.disableAccountDialog = value == "true"
         default: break
         }
         return c
@@ -836,7 +928,7 @@ public final class PanelModel {
                      "菜单栏：\(o.menuBar.items.map { "\($0.text)(\($0.level))" }.joined(separator: " / "))"]
         if let h = o.header { lines.append("当前：\(h.name) \(h.tier?.name ?? "") \(h.tier?.expired == true ? "已到期" : "") · \(h.verdict.text)") }
         lines += o.cards.map { "  \($0.kind.label) \($0.value)% \($0.foot)\($0.pace.map { " 均速 \($0)" } ?? "")" }
-        lines += o.rows.map { "账号 \($0.number) \($0.name) \($0.tier?.name ?? "") \($0.isCurrent ? "[当前]" : "") \($0.meta)" }
+        lines += o.rows.map { "账号 \($0.number) \($0.name) \($0.tier?.name ?? "") \($0.isCurrent ? "[当前]" : "")\($0.kyc.map { " KYC \($0.text)" } ?? "") \($0.meta)" }
         lines.append("自动切换：\(o.autoRow.subtitle)")
         lines.append("底部：\(o.footer.text)")
         if let c = config { lines.append("设置：\(c)") }

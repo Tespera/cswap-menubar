@@ -88,6 +88,7 @@ public enum ConfigKey {
     public static let strategy = "autoswitch.strategy"
     public static let model = "autoswitch.model"
     public static let includeApiKey = "autoswitch.includeApiKeyAccounts"
+    public static let disableAccountDialog = "claude.disableAccountDialog"
 }
 
 /// 版本号比较与本设计依据的最低版本

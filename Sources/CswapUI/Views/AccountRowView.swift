@@ -16,6 +16,7 @@ struct AccountRowView: View {
                     Text(row.name).font(F.sys(12, .medium)).lineLimit(1).truncationMode(.middle)
                         .foregroundStyle(row.isDisabled || row.isBroken ? T.t2 : .primary)
                     if let t = row.tier { TierBadgeView(badge: t) }
+                    if let k = row.kyc { KycIconView(mark: k) }
                     if row.isDisabled {
                         Image(systemName: "pause.fill").font(.system(size: 8.5)).foregroundStyle(T.t3)
                             .accessibilityLabel("不参与自动切换")

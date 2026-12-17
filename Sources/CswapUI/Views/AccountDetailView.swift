@@ -5,6 +5,9 @@ import SwiftUI
 final class DetailState: ObservableObject {
     @Published var aliasDraft: String?
     @Published var dragging: Double?
+    /// KYC：正在粘贴的 sessionKey、是否点了「更换」
+    @Published var kycDraft = ""
+    @Published var kycEditing = false
 }
 
 /// 账号详情：用量、登录、自动切换（参与、单独阈值、优先级）、别名、操作
@@ -30,6 +33,7 @@ struct AccountDetailView: View {
                 HStack(spacing: 6) {
                     Text(r.name).font(F.sys(13.5, .semibold)).lineLimit(1).truncationMode(.middle)
                     if let t = r.tier { TierBadgeView(badge: t) }
+                    if let k = r.kyc { KycIconView(mark: k) }
                 }
                 Text(r.email).font(F.sys(11, .medium)).foregroundStyle(T.t2).lineLimit(1).truncationMode(.middle)
                     .textSelection(.enabled)
@@ -56,6 +60,8 @@ struct AccountDetailView: View {
                 ValueText(text: d.tokenStatus.text, color: d.tokenStatus.level == .ok ? T.t2 : T.level(d.tokenStatus.level))
             }
         }
+
+        kycGroup(d.kyc)
 
         GroupTitle(text: "自动切换")
         GroupBox {
@@ -147,6 +153,86 @@ struct AccountDetailView: View {
             }
             .padding(.horizontal, 10).padding(.vertical, 7)
         }
+    }
+
+    /// KYC 分组：状态（右侧重新查询）、sessionKey（更换 / 移除）、需要时展开粘贴框
+    @ViewBuilder private func kycGroup(_ k: KycDetail) -> some View {
+        let checking = model.kycChecking.contains(number)
+        let showField = k.needsKey || state.kycEditing
+        GroupTitle(text: "KYC")
+        GroupBox {
+            SettingRow(title: "认证状态", subtitle: k.note, subtitleColor: k.noteLevel == .off ? T.t2 : T.level(k.noteLevel)) {
+                HStack(spacing: 6) {
+                    ValueText(text: k.status.text, color: k.status.level == .off ? T.t2 : T.level(k.status.level))
+                    if k.hasKey {
+                        Button { model.recheckKyc(number) } label: {
+                            Image(systemName: "arrow.clockwise").font(.system(size: 9.5, weight: .semibold))
+                        }
+                        .buttonStyle(SmallButtonStyle())
+                        .disabled(checking)
+                        .opacity(checking ? 0.4 : 1)
+                        .help("重新查询")
+                    }
+                }
+            }
+            if k.hasKey {
+                RowSeparator()
+                SettingRow(title: "sessionKey", subtitle: "存在本机钥匙串") {
+                    HStack(spacing: 5) {
+                        if !showField {
+                            Button("更换") { state.kycEditing = true }.buttonStyle(SmallButtonStyle())
+                        }
+                        Button("移除") {
+                            state.kycEditing = false
+                            state.kycDraft = ""
+                            model.removeKycKey(number)
+                        }
+                        .buttonStyle(SmallButtonStyle(kind: .danger))
+                    }
+                }
+            }
+            if showField {
+                RowSeparator()
+                HStack(spacing: 6) {
+                    kycField
+                    if !state.kycDraft.isEmpty {
+                        Button("保存") { saveKycKey() }.buttonStyle(SmallButtonStyle(kind: .primary))
+                    } else if state.kycEditing && !k.needsKey {
+                        Button("取消") { state.kycEditing = false }.buttonStyle(SmallButtonStyle())
+                    }
+                }
+                .padding(.horizontal, 10).padding(.vertical, 7)
+            }
+        }
+        if showField {
+            GroupNote(text: "在 claude.ai 登录这个号，开发者工具 → Application → Cookies 里复制 sessionKey 的值。只存在本机钥匙串，只用来查 KYC。")
+        }
+    }
+
+    /// sessionKey 输入框（密码框，截图时画成静态占位文字）
+    @ViewBuilder private var kycField: some View {
+        let shape = RoundedRectangle(cornerRadius: 6, style: .continuous)
+        Group {
+            if model.isPreview {
+                Text("粘贴 sessionKey（sk-ant-sid01-…）").foregroundStyle(T.t3)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            } else {
+                SecureField("粘贴 sessionKey（sk-ant-sid01-…）", text: $state.kycDraft)
+                    .textFieldStyle(.plain)
+                    .onSubmit { saveKycKey() }
+            }
+        }
+        .font(F.sys(12, .medium))
+        .padding(.horizontal, 8)
+        .frame(height: 28)
+        .background(shape.fill(T.field))
+        .overlay(shape.strokeBorder(T.sep, lineWidth: 0.5))
+    }
+
+    private func saveKycKey() {
+        guard !state.kycDraft.isEmpty, model.saveKycKey(number, state.kycDraft) else { return }
+        state.kycDraft = ""
+        state.kycEditing = false
     }
 
     private func saveAlias(_ d: AccountDetail) {

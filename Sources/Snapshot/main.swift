@@ -85,11 +85,23 @@ let showcaseHistory = [
 
 var customConfig = AutoSwitchConfig(threshold: 90, weeklyThreshold: 97, cooldownSeconds: 300, strategy: .best)
 customConfig.model = nil
+customConfig.disableAccountDialog = true
 
 let newApp = AppUpdate.Candidate(version: "0.4.0", url: URL(string: "https://example.com/cswap-0.4.0.zip")!)
 /// 仓库里的 CHANGELOG.md（App 里由打包放进 Resources）
 let changelogText = (try? String(contentsOf: URL(filePath: #filePath).deletingLastPathComponent()
     .appending(path: "../../CHANGELOG.md").standardized, encoding: .utf8)) ?? ""
+
+/// KYC 各状态：1 通过、2 无需、3 审核中、4 需要认证且 key 已失效、5 没存 key
+let kycList: AccountList = {
+    var l = tiersList
+    let checked = now.addingTimeInterval(-25 * 60)
+    l.accounts[0].kyc = KycRecord(status: "verified", checkedAt: checked, attemptedAt: checked)
+    l.accounts[1].kyc = KycRecord(status: "not_required", checkedAt: checked, attemptedAt: checked)
+    l.accounts[2].kyc = KycRecord(status: "pending", checkedAt: checked, attemptedAt: checked)
+    l.accounts[3].kyc = KycRecord(status: "required", checkedAt: checked, attemptedAt: now, problem: .keyInvalid)
+    return l
+}()
 
 struct Scenario {
     let name: String
@@ -141,6 +153,11 @@ let scenarios: [Scenario] = [
     .init(name: "23-showcase-settings") { .preview(list: tiersList, pages: [.settings], version: "1.0.0", latest: "1.0.0", now: now) },
     .init(name: "13d-settings-notifications-off") { .preview(list: realList, pages: [.settings], now: now, notificationsOff: true) },
     .init(name: "16-changelog") { .preview(list: realList, pages: [.changelog], now: now, changelog: changelogText) },
+    // KYC 标志与详情
+    .init(name: "17-kyc") { .preview(list: kycList, autoSwitch: .running, now: now) },
+    .init(name: "17b-kyc-detail") { .preview(list: kycList, priorities: [1: 0], pages: [.detail(1)], now: now) },
+    .init(name: "17c-kyc-detail-expired") { .preview(list: kycList, priorities: [4: 0], pages: [.detail(4)], now: now) },
+    .init(name: "17d-kyc-detail-none") { .preview(list: kycList, priorities: [5: 0], pages: [.detail(5)], now: now) },
 ]
 
 @MainActor

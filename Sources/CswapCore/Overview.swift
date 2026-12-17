@@ -222,7 +222,67 @@ public struct AccountRow: Sendable, Equatable, Identifiable {
     public var isBroken: Bool
     public var meta: RowMeta
     public var action: RowAction?
+    /// 名字旁的 KYC 小图标；没存 sessionKey 或还没查到 = nil
+    public var kyc: KycMark? = nil
     public var id: Int { number }
+}
+
+// MARK: - KYC
+
+/// KYC 标志：账号行名字旁的小图标、详情里的状态文字
+public struct KycMark: Sendable, Equatable {
+    public enum Kind: Sendable, Equatable { case passed, notRequired, pending, required, unknown }
+    public var kind: Kind
+    public var text: String
+    public var level: Level
+
+    /// 接口 status 原文 → 标志。verified 与 completed 都算通过；没见过的值原样显示
+    public static func of(_ r: KycRecord?) -> KycMark? {
+        guard let s = r?.status, !s.isEmpty else { return nil }
+        switch s.lowercased() {
+        case "verified", "completed": return KycMark(kind: .passed, text: "已通过", level: .ok)
+        case "not_required": return KycMark(kind: .notRequired, text: "无需认证", level: .off)
+        case "pending": return KycMark(kind: .pending, text: "审核中", level: .warn)
+        case "required": return KycMark(kind: .required, text: "需要认证", level: .bad)
+        default: return KycMark(kind: .unknown, text: s, level: .off)
+        }
+    }
+}
+
+/// 账号详情里的 KYC 分组
+public struct KycDetail: Sendable, Equatable {
+    /// 存过 sessionKey
+    public var hasKey: Bool
+    /// 状态行右侧：已通过 / 正在查询… / 未设置 / 查不到
+    public var status: Verdict
+    /// 状态行副标题：「今天 14:05 查询」或问题说明
+    public var note: String?
+    public var noteLevel: Level
+    /// 直接展开 sessionKey 输入框：没存过、已失效、登录的不是这个号
+    public var needsKey: Bool
+
+    public static func build(_ r: KycRecord?, checking: Bool, now: Date) -> KycDetail {
+        guard let r else {
+            return KycDetail(hasKey: false, status: Verdict(level: .off, text: "未设置"),
+                             note: "存一份这个号在 claude.ai 网页的 sessionKey，App 会自动查", noteLevel: .off, needsKey: true)
+        }
+        let status: Verdict
+        if let m = KycMark.of(r) { status = Verdict(level: m.level, text: m.text) }
+        else if checking || r.attemptedAt == nil { status = Verdict(level: .off, text: "正在查询…") }
+        else { status = Verdict(level: .warn, text: "查不到") }
+
+        switch r.problem {
+        case .keyInvalid?:
+            return KycDetail(hasKey: true, status: status, note: "sessionKey 已失效，重新粘贴一份", noteLevel: .bad, needsKey: true)
+        case .wrongAccount?:
+            return KycDetail(hasKey: true, status: status, note: "这个 sessionKey 登录的不是这个号，换一份", noteLevel: .bad, needsKey: true)
+        case .failed(let why)?:
+            return KycDetail(hasKey: true, status: status, note: "查询失败（\(why)），稍后自动重试", noteLevel: .warn, needsKey: false)
+        case nil:
+            let note = r.checkedAt.map { "\(Fmt.historyTime($0, now: now)) 查询" }
+            return KycDetail(hasKey: true, status: status, note: note, noteLevel: .off, needsKey: false)
+        }
+    }
 }
 
 public struct AutoRow: Sendable, Equatable {
@@ -435,7 +495,7 @@ public enum OverviewBuilder {
         let action: RowAction? = isCurrent ? nil : (broken ? .relogin : .switchTo)
         return AccountRow(number: a.number, name: displayName(a), email: a.email, tier: TierBadge.of(a.plan),
                           avatar: avatar, isCurrent: isCurrent, isDisabled: disabled, isBroken: broken,
-                          meta: meta, action: action)
+                          meta: meta, action: action, kyc: KycMark.of(a.kyc))
     }
 
     // MARK: 自动切换行
@@ -572,9 +632,10 @@ public struct AccountDetail: Sendable, Equatable {
     public var thresholdText: String
     public var priority: Int?
     public var alias: String
+    public var kyc: KycDetail
 
     public static func build(_ a: Account, activeNumber: Int?, config: AutoSwitchConfig?, priorities: [Int: Int]?,
-                             now: Date) -> AccountDetail {
+                             kycChecking: Bool = false, now: Date) -> AccountDetail {
         let cfg = config ?? AutoSwitchConfig()
         let token: Verdict
         switch a.usageStatus {
@@ -594,7 +655,8 @@ public struct AccountDetail: Sendable, Equatable {
             threshold: a.threshold,
             thresholdText: thresholdText,
             priority: priorities?[a.number],
-            alias: a.appName ?? a.alias ?? ""
+            alias: a.appName ?? a.alias ?? "",
+            kyc: KycDetail.build(a.kyc, checking: kycChecking, now: now)
         )
     }
 }

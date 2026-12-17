@@ -103,6 +103,17 @@ struct AutoSwitchView: View {
             }
         }
 
+        // 手动换号也受影响，但没人值守的自动切换最需要它，所以放这页
+        if let on = c.disableAccountDialog {
+            GroupTitle(text: "正在开的会话")
+            GroupBox {
+                SettingRow(title: "换号后接着跑，不停下来问", subtitle: "Claude Code 不再弹「此会话属于另一个账号」") {
+                    Switch(isOn: on) { model.setConfig(ConfigKey.disableAccountDialog, $0 ? "true" : "false") }
+                }
+            }
+            GroupNote(text: "关着时，换号后开着的会话会停住等你回答，后台任务会被结束。打开后对话记录会带到换过去的号上；只对之后新开的会话生效。")
+        }
+
         GroupTitle(text: "其他")
         GroupBox {
             VStack(alignment: .leading, spacing: 6) {

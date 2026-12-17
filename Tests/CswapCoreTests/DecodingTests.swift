@@ -45,6 +45,17 @@ struct DecodingTests {
         #expect(c.strategy == .priorityConsumeFirst)
         #expect(c.model == "Fable")
         #expect(c.includeApiKeyAccounts)
+        #expect(c.disableAccountDialog == nil)  // 老版 cswap 没有这个键 → 界面不显示
+    }
+
+    @Test func accountDialogSetting() throws {
+        func parse(_ v: String) throws -> Bool? {
+            let json = #"{"schemaVersion":1,"settings":[{"key":"claude.disableAccountDialog","value":"# + v + #"}]}"#
+            return try CswapJSON.decode(ConfigList.self, from: Data(json.utf8)).autoSwitch.disableAccountDialog
+        }
+        #expect(try parse("true") == true)
+        #expect(try parse("false") == false)
+        #expect(try parse("null") == false)  // 键在、值读不懂：按 cswap 的默认
     }
 
     @Test func unknownFieldsAndMissingOptionals() throws {
